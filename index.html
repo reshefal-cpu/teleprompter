@@ -175,6 +175,29 @@ function pickType(){
   for(const t of list)if(MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))return t;
   return '';
 }
+/* always save a vertical 9:16 video (1080x1920): phones often hand the browser a landscape camera feed,
+   so we record a center crop drawn on a portrait canvas instead of the raw camera track */
+const OUT_W=1080,OUT_H=1920;let pcv=null,pctx=null,pdraw=false,ptrack=null;
+function drawPortrait(){
+  if(!pdraw)return;
+  const vw=cam.videoWidth,vh=cam.videoHeight;
+  if(vw&&vh){
+    let sw,sh,sx,sy;
+    if(vw/vh>OUT_W/OUT_H){sh=vh;sw=vh*OUT_W/OUT_H;sx=(vw-sw)/2;sy=0}else{sw=vw;sh=vw*OUT_H/OUT_W;sx=0;sy=(vh-sh)/2}
+    pctx.drawImage(cam,sx,sy,sw,sh,0,0,OUT_W,OUT_H);
+  }
+  if(cam.requestVideoFrameCallback)cam.requestVideoFrameCallback(drawPortrait);else requestAnimationFrame(drawPortrait);
+}
+function portraitStream(){
+  try{
+    if(!document.createElement('canvas').captureStream)return stream;
+    if(!pcv){pcv=document.createElement('canvas');pcv.width=OUT_W;pcv.height=OUT_H;pctx=pcv.getContext('2d')}
+    pdraw=true;drawPortrait();
+    ptrack=pcv.captureStream(30).getVideoTracks()[0];
+    return new MediaStream([ptrack,...stream.getAudioTracks()]);
+  }catch(e){pdraw=false;return stream}
+}
+function stopPortrait(){pdraw=false;if(ptrack){ptrack.stop();ptrack=null}}
 function fmt(s){s=Math.floor(s);return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
 function countdown(){return new Promise(res=>{if(!S.cd)return res();const c=$('count');let n=3;c.textContent=n;c.classList.add('on');const iv=setInterval(()=>{n--;if(n<=0){clearInterval(iv);c.classList.remove('on');res()}else c.textContent=n},1000)})}
 let busy=false;
@@ -187,9 +210,10 @@ $('rec').onclick=async()=>{
   busy=true;setY(0);running=false;updPlay();
   await countdown();
   chunks=[];
-  try{rec=type?new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:8e6}):new MediaRecorder(stream)}catch(e){rec=new MediaRecorder(stream)}
+  const rs=portraitStream();
+  try{rec=type?new MediaRecorder(rs,{mimeType:type,videoBitsPerSecond:8e6}):new MediaRecorder(rs)}catch(e){rec=new MediaRecorder(rs)}
   rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-  rec.onstop=finish;
+  rec.onstop=()=>{stopPortrait();finish()};
   rec.start(1000);busy=false;
   $('rec').classList.add('on');recStart=Date.now();$('time').classList.add('on');$('time').textContent='00:00';
   timer=setInterval(()=>$('time').textContent=fmt((Date.now()-recStart)/1000),500);
